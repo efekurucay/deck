@@ -176,6 +176,7 @@
     .btn:active { background: rgba(255,255,255,0.18); }
     .btn:focus { outline: none; }
     .btn:focus-visible { outline: none; }
+    .btn[hidden] { display: none; }
     .btn::-moz-focus-inner { border: 0; }
     .btn svg { width: 14px; height: 14px; display: block; }
     .btn.reset {
@@ -283,6 +284,7 @@
       this._onMouseMove = this._onMouseMove.bind(this);
       this._onTapBack = this._onTapBack.bind(this);
       this._onTapForward = this._onTapForward.bind(this);
+      this._onFullscreenChange = this._onFullscreenChange.bind(this);
     }
 
     get designWidth() {
@@ -299,6 +301,8 @@
       window.addEventListener('keydown', this._onKey);
       window.addEventListener('resize', this._onResize);
       window.addEventListener('mousemove', this._onMouseMove, { passive: true });
+      document.addEventListener('fullscreenchange', this._onFullscreenChange);
+      document.addEventListener('webkitfullscreenchange', this._onFullscreenChange);
       // Initial collection + layout happens via slotchange, which fires on mount.
     }
 
@@ -306,6 +310,8 @@
       window.removeEventListener('keydown', this._onKey);
       window.removeEventListener('resize', this._onResize);
       window.removeEventListener('mousemove', this._onMouseMove);
+      document.removeEventListener('fullscreenchange', this._onFullscreenChange);
+      document.removeEventListener('webkitfullscreenchange', this._onFullscreenChange);
       if (this._hideTimer) clearTimeout(this._hideTimer);
       if (this._mouseIdleTimer) clearTimeout(this._mouseIdleTimer);
     }
@@ -372,11 +378,15 @@
         </button>
         <span class="divider"></span>
         <button class="btn reset" type="button" aria-label="Reset to first slide" title="Reset (R)">Reset<span class="kbd">R</span></button>
+        <button class="btn fullscreen" type="button" aria-label="Enter fullscreen" title="Fullscreen (F)">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3H3v3M10 3h3v3M6 13H3v-3M10 13h3v-3"/><path d="M3 3l4 4M13 3l-4 4M3 13l4-4M13 13l-4-4"/></svg>
+        </button>
       `;
 
       overlay.querySelector('.prev').addEventListener('click', () => this._go(this._index - 1, 'click'));
       overlay.querySelector('.next').addEventListener('click', () => this._go(this._index + 1, 'click'));
       overlay.querySelector('.reset').addEventListener('click', () => this._go(0, 'click'));
+      overlay.querySelector('.fullscreen').addEventListener('click', () => this._toggleFullscreen());
 
       this._root.append(style, stage, tapzones, overlay);
       this._canvas = canvas;
@@ -384,6 +394,8 @@
       this._overlay = overlay;
       this._countEl = overlay.querySelector('.current');
       this._totalEl = overlay.querySelector('.total');
+      this._fullscreenBtn = overlay.querySelector('.fullscreen');
+      this._updateFullscreenButton();
     }
 
     /** @page must live in the document stylesheet — it's a no-op inside
@@ -556,6 +568,63 @@
       this._go(this._index + 1, 'tap');
     }
 
+    _onFullscreenChange() {
+      this._updateFullscreenButton();
+      this._fit();
+    }
+
+    _fullscreenElement() {
+      return document.fullscreenElement || document.webkitFullscreenElement || null;
+    }
+
+    _isFullscreen() {
+      const el = this._fullscreenElement();
+      return el === this || el === document.documentElement;
+    }
+
+    _fullscreenSupported() {
+      return Boolean(
+        document.fullscreenEnabled ||
+        document.webkitFullscreenEnabled ||
+        this.requestFullscreen ||
+        this.webkitRequestFullscreen
+      );
+    }
+
+    _updateFullscreenButton() {
+      if (!this._fullscreenBtn) return;
+      if (!this._fullscreenSupported()) {
+        this._fullscreenBtn.hidden = true;
+        return;
+      }
+
+      this._fullscreenBtn.hidden = false;
+      const isFullscreen = this._isFullscreen();
+      this._fullscreenBtn.setAttribute('aria-label', isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen');
+      this._fullscreenBtn.title = isFullscreen ? 'Exit fullscreen (F)' : 'Fullscreen (F)';
+      this._fullscreenBtn.innerHTML = isFullscreen
+        ? '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 2.5v4h-4M9.5 2.5v4h4M6.5 13.5v-4h-4M9.5 13.5v-4h4"/><path d="M2.5 6.5l4-4M13.5 6.5l-4-4M2.5 9.5l4 4M13.5 9.5l-4 4"/></svg>'
+        : '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3H3v3M10 3h3v3M6 13H3v-3M10 13h3v-3"/><path d="M3 3l4 4M13 3l-4 4M3 13l4-4M13 13l-4-4"/></svg>';
+    }
+
+    async _toggleFullscreen() {
+      try {
+        if (this._fullscreenElement()) {
+          if (document.exitFullscreen) await document.exitFullscreen();
+          else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
+        } else if (this.requestFullscreen) {
+          await this.requestFullscreen({ navigationUI: 'hide' });
+        } else if (this.webkitRequestFullscreen) {
+          this.webkitRequestFullscreen();
+        }
+      } catch (err) {
+        console.warn('[deck-stage] Fullscreen request failed:', err);
+      } finally {
+        this._flashOverlay();
+        this._updateFullscreenButton();
+      }
+    }
+
     _onKey(e) {
       // Ignore when the user is typing.
       const t = e.target;
@@ -575,6 +644,8 @@
         this._go(this._slides.length - 1, 'keyboard');
       } else if (key === 'r' || key === 'R') {
         this._go(0, 'keyboard');
+      } else if (key === 'f' || key === 'F') {
+        this._toggleFullscreen();
       } else if (/^[0-9]$/.test(key)) {
         // 1..9 jump to that slide; 0 jumps to 10.
         const n = key === '0' ? 9 : parseInt(key, 10) - 1;
@@ -611,6 +682,7 @@
     next() { this._go(this._index + 1, 'api'); }
     prev() { this._go(this._index - 1, 'api'); }
     reset() { this._go(0, 'api'); }
+    toggleFullscreen() { this._toggleFullscreen(); }
   }
 
   if (!customElements.get('deck-stage')) {
